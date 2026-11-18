@@ -162,6 +162,33 @@ prompt_proxy_credentials() {
     fi
 }
 
+# ==============================================================================
+# ФУНКЦИЯ 3: Настройка консольных CLI на сервере
+# ==============================================================================
+setup_cli_tools() {
+    echo -e "\n${CYAN}---> Настраиваем консольные CLI и агент-утилиты на сервере...${NC}"
+    sed -i '/# AI-PROXY-ALIASES-START/,/# AI-PROXY-ALIASES-END/d' ~/.bashrc 2>/dev/null || true
+    sed -i '/alias agy=/d' ~/.bashrc 2>/dev/null || true
+
+    cat << EOF >> ~/.bashrc
+# AI-PROXY-ALIASES-START
+proxyrun() {
+    HTTPS_PROXY="${CURL_PROXY}" HTTP_PROXY="${CURL_PROXY}" ALL_PROXY="${CURL_PROXY}" "\$@"
+}
+alias agy="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} agy"
+alias claude="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} claude"
+alias codex="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} codex"
+alias gemini="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} gemini"
+alias opencode="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} opencode"
+alias aider="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} aider"
+alias cursor="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} cursor"
+# AI-PROXY-ALIASES-END
+EOF
+    echo -e "${GREEN}✓ Добавлены алиасы: opencode, aider, claude, codex, agy, gemini, cursor!${NC}"
+    echo -e "${CYAN}💡 Функция 'proxyrun': запуск любой команды через прокси (например 'proxyrun opencode').${NC}"
+    echo -e "   (Выполни ${YELLOW}source ~/.bashrc${NC}, чтобы обновить текущее окно терминала)."
+}
+
 echo -e "${CYAN}====================================================================${NC}"
 echo -e "${CYAN}   ALL-IN-ONE AI Proxy Master (Gemini, ChatGPT, Claude, OpenCode)${NC}"
 echo -e "${CYAN}====================================================================${NC}"
@@ -171,20 +198,211 @@ echo -e "  ${GREEN}1)${NC} Только для ${YELLOW}3x-ui (VLESS / Xray)${NC
 echo -e "  ${GREEN}2)${NC} Только для ${YELLOW}Amnezia VPN${NC} (все контейнеры 1.0 / 2.0 / 3.0)"
 echo -e "  ${GREEN}3)${NC} Только для консольных CLI на сервере: ${YELLOW}OpenCode, Aider, Claude, agy, codex, cursor${NC}"
 echo -e "  ${GREEN}4)${NC} Установить ${YELLOW}ВСЁ СРАЗУ${NC} (3x-ui + Amnezia + CLI утилиты на сервере)"
-echo -e "  ${CYAN}5)${NC} ${YELLOW}Тест нейросетей${NC} — проверить, какую страну видит Gemini, ChatGPT, Claude"
-echo -e "  ${RED}6)${NC} Удалить прокси и вернуть всё в исходное состояние"
+echo -e "  ${CYAN}5)${NC} ${YELLOW}Заменить сервер прокси${NC} — обновить IP/порт/логин/пароль без переустановки"
+echo -e "  ${CYAN}6)${NC} ${YELLOW}Тест нейросетей${NC} — проверить, какую страну видит Gemini, ChatGPT, Claude"
+echo -e "  ${RED}7)${NC} Удалить прокси и вернуть всё в исходное состояние"
 echo ""
-read -p "Выбери вариант [1-6]: " MODE_CHOICE
+read -p "Выбери вариант [1-7]: " MODE_CHOICE
 
-# Режим 5: Только тест
+# ==============================================================================
+# ФУНКЦИЯ ЗАМЕНЫ ПРОКСИ-СЕРВЕРА (БЕЗ ПЕРЕУСТАНОВКИ И СБРОСА ПРАВИЛ)
+# ==============================================================================
+replace_proxy_server() {
+    echo -e "\n${CYAN}---> Поиск установленных компонентов AI-прокси...${NC}"
+
+    local has_3xui=false
+    local has_singbox=false
+    local has_cli=false
+
+    if [[ -f /etc/x-ui/x-ui.db ]]; then
+        local xui_current
+        xui_current=$(python3 - << 'EOF'
+import sqlite3, json
+try:
+    conn = sqlite3.connect('/etc/x-ui/x-ui.db')
+    cur = conn.cursor()
+    cur.execute("SELECT value FROM settings WHERE key='xrayTemplateConfig'")
+    row = cur.fetchone()
+    conn.close()
+    if row:
+        cfg = json.loads(row[0])
+        for o in cfg.get("outbounds", []):
+            if o.get("tag") == "ai-proxy":
+                srv = (o.get("settings", {}).get("servers") or [{}])[0]
+                print(f"{srv.get('address', '?')}:{srv.get('port', '?')}")
+                break
+except Exception:
+    pass
+EOF
+)
+        if [[ -n "$xui_current" ]]; then
+            has_3xui=true
+            echo -e "  ${GREEN}✓${NC} 3x-ui (текущий прокси: ${YELLOW}${xui_current}${NC})"
+        fi
+    fi
+
+    if [[ -f /etc/sing-box/config.json ]]; then
+        local sb_current
+        sb_current=$(python3 - << 'EOF'
+import json
+try:
+    with open('/etc/sing-box/config.json', 'r', encoding='utf-8') as f:
+        cfg = json.load(f)
+    for o in cfg.get("outbounds", []):
+        if o.get("tag") == "ai-proxy":
+            print(f"{o.get('server', '?')}:{o.get('server_port', '?')}")
+            break
+except Exception:
+    pass
+EOF
+)
+        if [[ -n "$sb_current" ]]; then
+            has_singbox=true
+            echo -e "  ${GREEN}✓${NC} Amnezia / sing-box (текущий прокси: ${YELLOW}${sb_current}${NC})"
+        fi
+    fi
+
+    if grep -q "# AI-PROXY-ALIASES-START" ~/.bashrc 2>/dev/null; then
+        has_cli=true
+        echo -e "  ${GREEN}✓${NC} Консольные CLI-алиасы в ~/.bashrc"
+    fi
+
+    if [[ "$has_3xui" == false && "$has_singbox" == false && "$has_cli" == false ]]; then
+        echo -e "${RED}На сервере не найдено настроенных компонентов AI-прокси.${NC}"
+        echo -e "Сначала выполни установку через пункты ${GREEN}1–4${NC}."
+        exit 1
+    fi
+
+    prompt_proxy_credentials
+
+    if [[ ! "$PROXY_PORT" =~ ^[0-9]+$ ]]; then
+        echo -e "${RED}ОШИБКА: Некорректный порт прокси '${PROXY_PORT}'.${NC}"
+        exit 1
+    fi
+
+    local test_status=0
+    test_ai_services "$CURL_PROXY" || test_status=$?
+    if [ $test_status -eq 1 ]; then
+        echo -e "${RED}Прерываем замену, так как новый прокси недоступен. Старые настройки сохранены.${NC}"
+        exit 1
+    elif [ $test_status -eq 2 ]; then
+        read -p "Всё равно заменить прокси на этот сервер? [y/N]: " CONT
+        [[ "$CONT" =~ ^[Yy]$ ]] || exit 1
+    fi
+
+    if [[ "$has_3xui" == true ]]; then
+        echo -e "\n${CYAN}---> Обновляем прокси в 3x-ui...${NC}"
+        cp /etc/x-ui/x-ui.db /etc/x-ui/x-ui.db.bak
+        PROXY_IP="$PROXY_IP" PROXY_PORT="$PROXY_PORT" PROXY_USER="$PROXY_USER" PROXY_PASS="$PROXY_PASS" python3 - << 'EOF'
+import os, sqlite3, json
+
+db_path = "/etc/x-ui/x-ui.db"
+proxy_ip = os.environ["PROXY_IP"]
+proxy_port = int(os.environ["PROXY_PORT"])
+proxy_user = os.environ.get("PROXY_USER", "")
+proxy_pass = os.environ.get("PROXY_PASS", "")
+
+conn = sqlite3.connect(db_path)
+cur = conn.cursor()
+cur.execute("SELECT value FROM settings WHERE key='xrayTemplateConfig'")
+row = cur.fetchone()
+if not row:
+    raise SystemExit("Не найден xrayTemplateConfig в базе 3x-ui!")
+
+cfg = json.loads(row[0])
+server_obj = {"address": proxy_ip, "port": proxy_port}
+if proxy_user:
+    server_obj["users"] = [{"user": proxy_user, "pass": proxy_pass}]
+
+updated = False
+for o in cfg.get("outbounds", []):
+    if o.get("tag") == "ai-proxy":
+        o.setdefault("settings", {})["servers"] = [server_obj]
+        updated = True
+        break
+
+if not updated:
+    raise SystemExit("Outbound 'ai-proxy' не найден в конфигурации 3x-ui!")
+
+cur.execute("UPDATE settings SET value=? WHERE key='xrayTemplateConfig'", (json.dumps(cfg, indent=2),))
+conn.commit()
+conn.close()
+EOF
+        systemctl restart x-ui
+        echo -e "${GREEN}✓ Прокси в 3x-ui обновлён (${PROXY_IP}:${PROXY_PORT}), x-ui перезапущен.${NC}"
+    fi
+
+    if [[ "$has_singbox" == true ]]; then
+        echo -e "\n${CYAN}---> Обновляем прокси в sing-box (Amnezia VPN)...${NC}"
+        cp /etc/sing-box/config.json /etc/sing-box/config.json.bak
+        PROXY_IP="$PROXY_IP" PROXY_PORT="$PROXY_PORT" PROXY_USER="$PROXY_USER" PROXY_PASS="$PROXY_PASS" python3 - << 'EOF'
+import os, json
+
+cfg_path = "/etc/sing-box/config.json"
+proxy_ip = os.environ["PROXY_IP"]
+proxy_port = int(os.environ["PROXY_PORT"])
+proxy_user = os.environ.get("PROXY_USER", "")
+proxy_pass = os.environ.get("PROXY_PASS", "")
+
+with open(cfg_path, "r", encoding="utf-8") as f:
+    cfg = json.load(f)
+
+updated = False
+for o in cfg.get("outbounds", []):
+    if o.get("tag") == "ai-proxy":
+        o["server"] = proxy_ip
+        o["server_port"] = proxy_port
+        if proxy_user:
+            o["username"] = proxy_user
+            o["password"] = proxy_pass
+        else:
+            o.pop("username", None)
+            o.pop("password", None)
+        updated = True
+        break
+
+if not updated:
+    raise SystemExit("Outbound 'ai-proxy' не найден в /etc/sing-box/config.json!")
+
+with open(cfg_path, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, indent=2, ensure_ascii=False)
+EOF
+        local sb_bin
+        sb_bin=$(command -v sing-box || echo "/usr/local/bin/sing-box")
+        if ! "$sb_bin" check -c /etc/sing-box/config.json; then
+            echo -e "${RED}Ошибка валидации sing-box! Восстанавливаем старый конфиг...${NC}"
+            mv /etc/sing-box/config.json.bak /etc/sing-box/config.json
+            exit 1
+        fi
+        systemctl restart sing-box.service
+        echo -e "${GREEN}✓ Прокси в sing-box обновлён (${PROXY_IP}:${PROXY_PORT}), служба перезапущена.${NC}"
+    fi
+
+    if [[ "$has_cli" == true ]]; then
+        setup_cli_tools
+    fi
+
+    echo ""
+    echo -e "${GREEN}====================================================================${NC}"
+    echo -e "${GREEN}   ГОТОВО! Сервер прокси успешно заменён на ${PROXY_IP}:${PROXY_PORT}${NC}"
+    echo -e "${GREEN}====================================================================${NC}"
+}
+
+# Режим 5: Замена сервера прокси
 if [[ "$MODE_CHOICE" == "5" ]]; then
+    replace_proxy_server
+    exit 0
+fi
+
+# Режим 6: Только тест
+if [[ "$MODE_CHOICE" == "6" ]]; then
     prompt_proxy_credentials
     test_ai_services "$CURL_PROXY" || true
     exit 0
 fi
 
-# Режим 6: Удаление и откат
-if [[ "$MODE_CHOICE" == "6" ]]; then
+# Режим 7: Удаление и откат
+if [[ "$MODE_CHOICE" == "7" ]]; then
     echo -e "\n${YELLOW}Откатываем настройки AI-прокси в исходное состояние...${NC}"
     iptables -t nat -F PREROUTING 2>/dev/null || true
     iptables -t mangle -F PREROUTING 2>/dev/null || true
@@ -717,33 +935,6 @@ EOF
     systemctl daemon-reload
     systemctl enable --now amnezia-ai-proxy.service
     echo -e "${GREEN}✓ Amnezia VPN настроена! YouTube идет напрямую без рекламы, AI-сервисы через прокси.${NC}"
-}
-
-# ==============================================================================
-# ФУНКЦИЯ 3: Настройка консольных CLI на сервере
-# ==============================================================================
-setup_cli_tools() {
-    echo -e "\n${CYAN}---> Настраиваем консольные CLI и агент-утилиты на сервере...${NC}"
-    sed -i '/# AI-PROXY-ALIASES-START/,/# AI-PROXY-ALIASES-END/d' ~/.bashrc 2>/dev/null || true
-    sed -i '/alias agy=/d' ~/.bashrc 2>/dev/null || true
-
-    cat << EOF >> ~/.bashrc
-# AI-PROXY-ALIASES-START
-proxyrun() {
-    HTTPS_PROXY="${CURL_PROXY}" HTTP_PROXY="${CURL_PROXY}" ALL_PROXY="${CURL_PROXY}" "\$@"
-}
-alias agy="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} agy"
-alias claude="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} claude"
-alias codex="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} codex"
-alias gemini="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} gemini"
-alias opencode="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} opencode"
-alias aider="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} aider"
-alias cursor="HTTPS_PROXY=${CURL_PROXY} HTTP_PROXY=${CURL_PROXY} ALL_PROXY=${CURL_PROXY} cursor"
-# AI-PROXY-ALIASES-END
-EOF
-    echo -e "${GREEN}✓ Добавлены алиасы: opencode, aider, claude, codex, agy, gemini, cursor!${NC}"
-    echo -e "${CYAN}💡 Функция 'proxyrun': запуск любой команды через прокси (например 'proxyrun opencode').${NC}"
-    echo -e "   (Выполни ${YELLOW}source ~/.bashrc${NC}, чтобы обновить текущее окно терминала)."
 }
 
 case "$MODE_CHOICE" in
