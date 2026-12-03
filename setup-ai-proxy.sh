@@ -36,15 +36,22 @@ fi
 # ФУНКЦИЯ ДИАГНОСТИКИ НЕЙРОСЕТЕЙ (ПРОВЕРКА РЕГИОНА И СТРАН)
 # ==============================================================================
 test_ai_services() {
-    local proxy="$1"
+    local proxy="${1:-}"
+    local curl_proxy_args=()
+    local test_title="ТЕСТИРОВАНИЕ ТЕКУЩЕГО СОЕДИНЕНИЯ (БЕЗ ПРОКСИ)..."
+    if [[ -n "$proxy" ]]; then
+        curl_proxy_args=(-x "$proxy")
+        test_title="ТЕСТИРОВАНИЕ ПРОКСИ: РЕГИОН И ДОСТУПНОСТЬ НЕЙРОСЕТЕЙ..."
+    fi
+
     echo ""
     echo -e "${CYAN}====================================================================${NC}"
-    echo -e "${CYAN}        ТЕСТИРОВАНИЕ РЕГИОНА И ДОСТУПНОСТИ НЕЙРОСЕТЕЙ...${NC}"
+    echo -e "${CYAN}   ${test_title}${NC}"
     echo -e "${CYAN}====================================================================${NC}"
 
     # 1. IP info
     local ip_json
-    ip_json=$(curl -x "$proxy" -m 7 -s "http://ip-api.com/json/?fields=country,countryCode,city,isp,query" 2>/dev/null || true)
+    ip_json=$(curl "${curl_proxy_args[@]}" -m 7 -s "http://ip-api.com/json/?fields=country,countryCode,city,isp,query" 2>/dev/null || true)
     local ip country city isp
     ip=$(echo "$ip_json" | jq -r '.query // empty')
     country=$(echo "$ip_json" | jq -r '.country // empty')
@@ -53,11 +60,15 @@ test_ai_services() {
 
     if [[ -z "$ip" ]]; then
         # Запасной запрос через ipify
-        ip=$(curl -x "$proxy" -4 -m 5 -s https://api.ipify.org 2>/dev/null || true)
+        ip=$(curl "${curl_proxy_args[@]}" -4 -m 5 -s https://api.ipify.org 2>/dev/null || true)
     fi
 
     if [[ -z "$ip" ]]; then
-        echo -e "${RED}✗ ОШИБКА: Прокси не отвечает! Проверь IP, порт, логин и пароль.${NC}"
+        if [[ -n "$proxy" ]]; then
+            echo -e "${RED}✗ ОШИБКА: Прокси не отвечает! Проверь IP, порт, логин и пароль.${NC}"
+        else
+            echo -e "${RED}✗ ОШИБКА: Не удалось определить внешний IP! Проверь подключение к интернету.${NC}"
+        fi
         return 1
     fi
 
@@ -68,13 +79,20 @@ test_ai_services() {
 
     # 2. Google & Gemini
     local gl gemini_api gemini_status
-    gl=$(curl -x "$proxy" -4 -m 7 -s https://www.youtube.com 2>/dev/null | grep -o '"GL":"[A-Z]*"' | head -n 1 | cut -d'"' -f4 || true)
-    gemini_api=$(curl -x "$proxy" -m 7 -s "https://generativelanguage.googleapis.com/v1beta/models?key=test" 2>/dev/null || true)
+    gl=$(curl "${curl_proxy_args[@]}" -4 -m 7 -s https://www.youtube.com 2>/dev/null | grep -oE '"(INNERTUBE_CONTEXT_)?GL":"[A-Z]{2}"' | head -n 1 | cut -d'"' -f4 || true)
+    gemini_api=$(curl "${curl_proxy_args[@]}" -m 7 -s "https://generativelanguage.googleapis.com/v1beta/models?key=test" 2>/dev/null || true)
     if echo "$gemini_api" | grep -q "User location is not supported"; then
         gemini_status="${RED}⛔ Заблокирован (${gl:-RU} — регион не поддерживается)${NC}"
         has_blocked=true
+    elif [[ "$gl" == "RU" || "$gl" == "BY" ]]; then
+        if echo "$gemini_api" | grep -q "API_KEY_INVALID"; then
+            gemini_status="${RED}⛔ Заблокирован для Gemini Web / Antigravity (Google GeoIP: ${gl}, хотя API отвечает)${NC}"
+        else
+            gemini_status="${RED}⛔ Заблокирован (Google GeoIP: ${gl})${NC}"
+        fi
+        has_blocked=true
     elif echo "$gemini_api" | grep -q "API_KEY_INVALID"; then
-        gemini_status="${GREEN}✓ Доступ открыт (${gl:-$country})${NC}"
+        gemini_status="${GREEN}✓ Доступ открыт (Google GeoIP: ${gl:-$country})${NC}"
     elif [[ -n "$gl" ]]; then
         gemini_status="${GREEN}✓ Регион Google: ${gl}${NC}"
     else
@@ -84,7 +102,7 @@ test_ai_services() {
 
     # 3. OpenAI & ChatGPT
     local oai_trace oai_loc oai_colo oai_status
-    oai_trace=$(curl -x "$proxy" -m 7 -s https://chatgpt.com/cdn-cgi/trace 2>/dev/null || true)
+    oai_trace=$(curl "${curl_proxy_args[@]}" -m 7 -s https://chatgpt.com/cdn-cgi/trace 2>/dev/null || true)
     oai_loc=$(echo "$oai_trace" | grep '^loc=' | cut -d'=' -f2)
     oai_colo=$(echo "$oai_trace" | grep '^colo=' | cut -d'=' -f2)
     if [[ "$oai_loc" == "RU" || "$oai_loc" == "BY" ]]; then
@@ -99,7 +117,7 @@ test_ai_services() {
 
     # 4. Anthropic Claude
     local claude_trace claude_loc claude_colo claude_status
-    claude_trace=$(curl -x "$proxy" -m 7 -s https://claude.ai/cdn-cgi/trace 2>/dev/null || true)
+    claude_trace=$(curl "${curl_proxy_args[@]}" -m 7 -s https://claude.ai/cdn-cgi/trace 2>/dev/null || true)
     claude_loc=$(echo "$claude_trace" | grep '^loc=' | cut -d'=' -f2)
     claude_colo=$(echo "$claude_trace" | grep '^colo=' | cut -d'=' -f2)
     if [[ "$claude_loc" == "RU" || "$claude_loc" == "BY" ]]; then
@@ -114,7 +132,7 @@ test_ai_services() {
 
     # 5. Perplexity & Cursor
     local perp_trace perp_loc perp_status
-    perp_trace=$(curl -x "$proxy" -m 7 -s https://www.perplexity.ai/cdn-cgi/trace 2>/dev/null || true)
+    perp_trace=$(curl "${curl_proxy_args[@]}" -m 7 -s https://www.perplexity.ai/cdn-cgi/trace 2>/dev/null || true)
     perp_loc=$(echo "$perp_trace" | grep '^loc=' | cut -d'=' -f2)
     if [[ "$perp_loc" == "RU" || "$perp_loc" == "BY" ]]; then
         perp_status="${RED}⛔ Заблокирован ($perp_loc)${NC}"
@@ -199,10 +217,11 @@ echo -e "  ${GREEN}2)${NC} Только для ${YELLOW}Amnezia VPN${NC} (все
 echo -e "  ${GREEN}3)${NC} Только для консольных CLI на сервере: ${YELLOW}OpenCode, Aider, Claude, agy, codex, cursor${NC}"
 echo -e "  ${GREEN}4)${NC} Установить ${YELLOW}ВСЁ СРАЗУ${NC} (3x-ui + Amnezia + CLI утилиты на сервере)"
 echo -e "  ${CYAN}5)${NC} ${YELLOW}Заменить сервер прокси${NC} — обновить IP/порт/логин/пароль без переустановки"
-echo -e "  ${CYAN}6)${NC} ${YELLOW}Тест нейросетей${NC} — проверить, какую страну видит Gemini, ChatGPT, Claude"
-echo -e "  ${RED}7)${NC} Удалить прокси и вернуть всё в исходное состояние"
+echo -e "  ${CYAN}6)${NC} ${YELLOW}Тест прокси${NC} — проверить, какую страну видят нейросети через SOCKS5-прокси"
+echo -e "  ${CYAN}7)${NC} ${YELLOW}Тест текущего соединения${NC} — проверить доступность нейросетей напрямую с сервера/ПК"
+echo -e "  ${RED}8)${NC} Удалить прокси и вернуть всё в исходное состояние"
 echo ""
-read -p "Выбери вариант [1-7]: " MODE_CHOICE
+read -p "Выбери вариант [1-8]: " MODE_CHOICE
 
 # ==============================================================================
 # ФУНКЦИЯ ЗАМЕНЫ ПРОКСИ-СЕРВЕРА (БЕЗ ПЕРЕУСТАНОВКИ И СБРОСА ПРАВИЛ)
@@ -394,15 +413,21 @@ if [[ "$MODE_CHOICE" == "5" ]]; then
     exit 0
 fi
 
-# Режим 6: Только тест
+# Режим 6: Тест прокси
 if [[ "$MODE_CHOICE" == "6" ]]; then
     prompt_proxy_credentials
     test_ai_services "$CURL_PROXY" || true
     exit 0
 fi
 
-# Режим 7: Удаление и откат
+# Режим 7: Тест текущего соединения (без прокси)
 if [[ "$MODE_CHOICE" == "7" ]]; then
+    test_ai_services "" || true
+    exit 0
+fi
+
+# Режим 8: Удаление и откат
+if [[ "$MODE_CHOICE" == "8" ]]; then
     echo -e "\n${YELLOW}Откатываем настройки AI-прокси в исходное состояние...${NC}"
     iptables -t nat -F PREROUTING 2>/dev/null || true
     iptables -t mangle -F PREROUTING 2>/dev/null || true
@@ -429,7 +454,7 @@ conn = sqlite3.connect('/etc/x-ui/x-ui.db')
 cur = conn.cursor()
 cur.execute("SELECT value FROM settings WHERE key='xrayTemplateConfig'")
 row = cur.fetchone()
-if row:
+if row and row[0] and row[0].strip():
     cfg = json.loads(row[0])
     cfg["outbounds"] = [o for o in cfg.get("outbounds", []) if o.get("tag") not in ("ai-proxy", "gemini-proxy", "warp-proxy")]
     if "routing" in cfg and "rules" in cfg["routing"]:
@@ -549,10 +574,47 @@ conn = sqlite3.connect(db_path)
 cur = conn.cursor()
 cur.execute("SELECT value FROM settings WHERE key='xrayTemplateConfig'")
 row = cur.fetchone()
-if not row:
-    raise SystemExit("Не найден xrayTemplateConfig в базе 3x-ui!")
-
-cfg = json.loads(row[0])
+has_row = row is not None
+if row and row[0] and row[0].strip():
+    cfg = json.loads(row[0])
+else:
+    print("Ключ xrayTemplateConfig отсутствует в БД 3x-ui — инициализируем дефолтный шаблон...")
+    cfg = {
+        "log": {
+            "loglevel": "warning"
+        },
+        "api": {
+            "tag": "api",
+            "services": ["HandlerService", "LoggerService", "StatsService"]
+        },
+        "stats": {},
+        "policy": {
+            "levels": {
+                "0": {
+                    "statsUserDownlink": True,
+                    "statsUserUplink": True
+                }
+            },
+            "system": {
+                "statsInboundDownlink": True,
+                "statsInboundUplink": True,
+                "statsOutboundDownlink": True,
+                "statsOutboundUplink": True
+            }
+        },
+        "inbounds": [],
+        "outbounds": [
+            {"protocol": "freedom", "tag": "direct"},
+            {"protocol": "blackhole", "tag": "blocked"}
+        ],
+        "routing": {
+            "domainStrategy": "AsIs",
+            "rules": [
+                {"type": "field", "inboundTag": ["api"], "outboundTag": "api"},
+                {"type": "field", "outboundTag": "blocked", "ip": ["geoip:private"]}
+            ]
+        }
+    }
 outbounds = cfg.setdefault("outbounds", [])
 
 outbounds = [o for o in outbounds if o.get("tag") not in ("ai-proxy", "gemini-proxy", "warp-proxy")]
@@ -633,6 +695,7 @@ if enable_google:
         "domain:alkalimakersuite-pa.clients6.google.com",
         "domain:antigravity.google",
         "domain:cloudcode-pa.googleapis.com",
+        "domain:daily-cloudcode-pa.googleapis.com",
         "domain:cloudaicompanion.googleapis.com"
     ])
     ai_ips.append("geoip:google")
@@ -701,13 +764,20 @@ if ai_ips:
         "ip": ai_ips
     })
 
-insert_pos = 1 if (rules and "geoip:private" in rules[0].get("ip", [])) else 0
+insert_pos = 0
+for i, r in enumerate(rules):
+    if r.get("outboundTag") == "api" or "geoip:private" in r.get("ip", []):
+        insert_pos = i + 1
 for idx, rule in enumerate(new_rules):
     rules.insert(insert_pos + idx, rule)
 
 cfg["routing"]["rules"] = rules
 
-cur.execute("UPDATE settings SET value=? WHERE key='xrayTemplateConfig'", (json.dumps(cfg, indent=2),))
+cfg_json = json.dumps(cfg, indent=2)
+if has_row:
+    cur.execute("UPDATE settings SET value=? WHERE key='xrayTemplateConfig'", (cfg_json,))
+else:
+    cur.execute("INSERT INTO settings (key, value) VALUES ('xrayTemplateConfig', ?)", (cfg_json,))
 conn.commit()
 conn.close()
 print("Конфигурация 3x-ui успешно обновлена в БД!")
@@ -876,7 +946,7 @@ if [ "\$ENABLE_GOOGLE" = true ]; then
     for ip in \$(curl -m 5 -s https://www.gstatic.com/ipranges/goog.json 2>/dev/null | jq -r '.prefixes[].ipv4Prefix | select(. != null)' 2>/dev/null || true); do
         ipset add google_ips_new "\$ip" -exist 2>/dev/null || true
     done
-    AI_HOSTS+=("gemini.google.com" "aistudio.google.com" "generativelanguage.googleapis.com" "proactivebackend-pa.googleapis.com" "alkalimakersuite-pa.clients6.google.com" "antigravity.google" "cloudcode-pa.googleapis.com" "cloudaicompanion.googleapis.com")
+    AI_HOSTS+=("gemini.google.com" "aistudio.google.com" "generativelanguage.googleapis.com" "proactivebackend-pa.googleapis.com" "alkalimakersuite-pa.clients6.google.com" "antigravity.google" "cloudcode-pa.googleapis.com" "daily-cloudcode-pa.googleapis.com" "cloudaicompanion.googleapis.com")
 fi
 
 if [ "\$ENABLE_OPENAI" = true ]; then
