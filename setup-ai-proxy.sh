@@ -221,7 +221,9 @@ echo -e "  ${CYAN}6)${NC} ${YELLOW}Тест прокси${NC} — провери
 echo -e "  ${CYAN}7)${NC} ${YELLOW}Тест текущего соединения${NC} — проверить доступность нейросетей напрямую с сервера/ПК"
 echo -e "  ${RED}8)${NC} Удалить прокси и вернуть всё в исходное состояние"
 echo ""
-read -p "Выбери вариант [1-8]: " MODE_CHOICE
+echo -e "  ${CYAN}9)${NC} ${YELLOW}Статус и список сервисов${NC} — посмотреть, что уже настроено и идёт через прокси"
+echo ""
+read -p "Выбери вариант [1-9]: " MODE_CHOICE
 
 # ==============================================================================
 # ФУНКЦИЯ ЗАМЕНЫ ПРОКСИ-СЕРВЕРА (БЕЗ ПЕРЕУСТАНОВКИ И СБРОСА ПРАВИЛ)
@@ -477,6 +479,203 @@ EOF
 fi
 
 # ==============================================================================
+# ==============================================================================
+# ФУНКЦИЯ ПРОСМОТРА ТЕКУЩЕГО СТАТУСА И НАСТРОЕННЫХ СЕРВИСОВ
+# ==============================================================================
+show_status() {
+    echo ""
+    echo -e "${CYAN}====================================================================${NC}"
+    echo -e "${CYAN}   СТАТУС AI PROXY ROUTER И НАСТРОЕННЫЕ СЕРВИСЫ${NC}"
+    echo -e "${CYAN}====================================================================${NC}"
+
+    # 1. Проверка 3x-ui
+    echo -e "\n${BOLD}1. 3x-ui (VLESS / Xray):${NC}"
+    if [[ -f /etc/x-ui/x-ui.db ]]; then
+        local xui_svc="${RED}остановлен${NC}"
+        if systemctl is-active --quiet x-ui 2>/dev/null; then
+            xui_svc="${GREEN}активен${NC}"
+        fi
+        echo -e "   Служба x-ui: ${xui_svc}"
+
+        python3 - << 'EOF'
+import sqlite3, json
+
+GREEN = "\033[0;32m"
+YELLOW = "\033[1;33m"
+RED = "\033[0;31m"
+CYAN = "\033[0;36m"
+NC = "\033[0m"
+
+try:
+    conn = sqlite3.connect('/etc/x-ui/x-ui.db')
+    cur = conn.cursor()
+    cur.execute("SELECT value FROM settings WHERE key='xrayTemplateConfig'")
+    row = cur.fetchone()
+    conn.close()
+except Exception as e:
+    print(f"   {RED}Ошибка чтения /etc/x-ui/x-ui.db: {e}{NC}")
+    raise SystemExit(0)
+
+if not row or not row[0] or not row[0].strip():
+    print(f"   {YELLOW}xrayTemplateConfig не задан в БД 3x-ui.{NC}")
+    raise SystemExit(0)
+
+cfg = json.loads(row[0])
+outbounds = cfg.get("outbounds", [])
+ai_ob = next((o for o in outbounds if o.get("tag") == "ai-proxy"), None)
+
+if not ai_ob:
+    print(f"   {YELLOW}Outbound 'ai-proxy' не настроен.{NC}")
+    raise SystemExit(0)
+
+srv = (ai_ob.get("settings", {}).get("servers") or [{}])[0]
+addr = srv.get("address", "?")
+port = srv.get("port", "?")
+users = srv.get("users") or []
+auth_info = f" (логин: {users[0].get('user', '')})" if users else " (без авторизации)"
+print(f"   Прокси (ai-proxy): {GREEN}{addr}:{port}{NC}{auth_info}")
+
+rules = cfg.get("routing", {}).get("rules", [])
+ai_domains = []
+ai_ips = []
+has_youtube_direct = False
+has_quic_block = False
+
+for r in rules:
+    tag = r.get("outboundTag", "")
+    doms = r.get("domain") or []
+    ips = r.get("ip") or []
+    if tag == "ai-proxy":
+        ai_domains.extend(doms)
+        ai_ips.extend(ips)
+    elif tag in ("direct", "freedom") and "geosite:youtube" in doms:
+        has_youtube_direct = True
+    elif r.get("network") == "udp" and str(r.get("port", "")) == "443":
+        if any(x in doms for x in ("geosite:google-gemini", "geosite:openai", "geosite:anthropic")) or "geoip:google" in ips:
+            has_quic_block = True
+
+dom_set = set(ai_domains)
+ip_set = set(ai_ips)
+
+groups = []
+if any(x in dom_set for x in ("geosite:google-gemini", "geosite:google", "domain:gemini.google.com")) or "geoip:google" in ip_set:
+    groups.append("Google & Gemini (Gemini, AI Studio, Antigravity)")
+if any(x in dom_set for x in ("geosite:openai", "domain:openai.com", "domain:chatgpt.com")):
+    groups.append("OpenAI & ChatGPT (ChatGPT, Codex, Sora, API)")
+if any(x in dom_set for x in ("geosite:anthropic", "domain:claude.ai", "domain:anthropic.com")) or "160.79.104.0/23" in ip_set:
+    groups.append("Anthropic Claude (Claude.ai, Claude Code, API)")
+if any(x in dom_set for x in ("domain:openrouter.ai", "domain:cursor.com", "domain:cursor.sh", "domain:perplexity.ai", "domain:grok.com")):
+    groups.append("DevTools / Прочие AI (OpenRouter, Cursor, Grok, Perplexity, Groq)")
+
+if groups:
+    print("   Сервисы через прокси:")
+    for g in groups:
+        print(f"     {GREEN}✓{NC} {g}")
+else:
+    print(f"   {YELLOW}Правила маршрутизации для ai-proxy не найдены.{NC}")
+
+yt_str = f"{GREEN}включен (direct){NC}" if has_youtube_direct else f"{YELLOW}не настроен{NC}"
+quic_str = f"{GREEN}включена (UDP 443 DROP){NC}" if has_quic_block else f"{YELLOW}не настроена{NC}"
+print(f"   Обход YouTube: {yt_str}")
+print(f"   Блокировка QUIC: {quic_str}")
+
+if ai_domains:
+    print(f"   Домены в правилах ({len(ai_domains)}): {CYAN}{', '.join(ai_domains)}{NC}")
+if ai_ips:
+    print(f"   IP/GeoIP в правилах ({len(ai_ips)}): {CYAN}{', '.join(ai_ips)}{NC}")
+EOF
+    else
+        echo -e "   ${YELLOW}Не установлен (/etc/x-ui/x-ui.db не найден).${NC}"
+    fi
+
+    # 2. Проверка Amnezia VPN (sing-box + ipset + iptables)
+    echo -e "\n${BOLD}2. Amnezia VPN (sing-box + ipset + iptables):${NC}"
+    if [[ -f /etc/sing-box/config.json ]] || [[ -f /usr/local/bin/amnezia-ai-proxy.sh ]]; then
+        local sb_svc="${RED}остановлен${NC}"
+        systemctl is-active --quiet sing-box 2>/dev/null && sb_svc="${GREEN}активен${NC}"
+        local amn_svc="${RED}неактивен${NC}"
+        systemctl is-active --quiet amnezia-ai-proxy 2>/dev/null && amn_svc="${GREEN}активен${NC}"
+        echo -e "   Служба sing-box: ${sb_svc} | amnezia-ai-proxy: ${amn_svc}"
+
+        if [[ -f /etc/sing-box/config.json ]]; then
+            python3 - << 'EOF'
+import json
+GREEN = "\033[0;32m"
+YELLOW = "\033[1;33m"
+NC = "\033[0m"
+try:
+    with open('/etc/sing-box/config.json', 'r') as f:
+        cfg = json.load(f)
+    ai_ob = next((o for o in cfg.get("outbounds", []) if o.get("tag") == "ai-proxy"), None)
+    if ai_ob:
+        addr = ai_ob.get("server", "?")
+        port = ai_ob.get("server_port", "?")
+        user = ai_ob.get("username", "")
+        auth_info = f" (логин: {user})" if user else " (без авторизации)"
+        print(f"   Прокси (sing-box): {GREEN}{addr}:{port}{NC}{auth_info}")
+    yt_direct = any(r.get("outbound") == "direct" and "youtube.com" in (r.get("domain_suffix") or []) for r in cfg.get("route", {}).get("rules", []))
+    print(f"   Обход YouTube: {GREEN + 'включен (direct)' + NC if yt_direct else YELLOW + 'не настроен' + NC}")
+except Exception as e:
+    print(f"   {YELLOW}Ошибка чтения /etc/sing-box/config.json: {e}{NC}")
+EOF
+        fi
+
+        if [[ -f /usr/local/bin/amnezia-ai-proxy.sh ]]; then
+            local g_flag o_flag c_flag d_flag
+            g_flag=$(grep -m1 '^ENABLE_GOOGLE=' /usr/local/bin/amnezia-ai-proxy.sh 2>/dev/null | cut -d= -f2 || echo "false")
+            o_flag=$(grep -m1 '^ENABLE_OPENAI=' /usr/local/bin/amnezia-ai-proxy.sh 2>/dev/null | cut -d= -f2 || echo "false")
+            c_flag=$(grep -m1 '^ENABLE_CLAUDE=' /usr/local/bin/amnezia-ai-proxy.sh 2>/dev/null | cut -d= -f2 || echo "false")
+            d_flag=$(grep -m1 '^ENABLE_DEV_TOOLS=' /usr/local/bin/amnezia-ai-proxy.sh 2>/dev/null | cut -d= -f2 || echo "false")
+
+            echo "   Сервисы через прокси:"
+            [[ "$g_flag" == "true" ]] && echo -e "     ${GREEN}✓${NC} Google & Gemini (Gemini, AI Studio, Antigravity)"
+            [[ "$o_flag" == "true" ]] && echo -e "     ${GREEN}✓${NC} OpenAI & ChatGPT (ChatGPT, Codex, Sora, API)"
+            [[ "$c_flag" == "true" ]] && echo -e "     ${GREEN}✓${NC} Anthropic Claude (Claude.ai, Claude Code, API)"
+            [[ "$d_flag" == "true" ]] && echo -e "     ${GREEN}✓${NC} DevTools / Прочие AI (OpenRouter, Cursor, Grok, Perplexity, Groq)"
+            if [[ "$g_flag" != "true" && "$o_flag" != "true" && "$c_flag" != "true" && "$d_flag" != "true" ]]; then
+                echo -e "     ${YELLOW}Не найдены активные группы сервисов в /usr/local/bin/amnezia-ai-proxy.sh${NC}"
+            fi
+        fi
+
+        if command -v ipset >/dev/null 2>&1 && ipset list google_ips >/dev/null 2>&1; then
+            local ip_count
+            ip_count=$(ipset list google_ips 2>/dev/null | awk '/Number of entries:/ {print $4}')
+            [[ -z "$ip_count" ]] && ip_count=$(ipset list google_ips 2>/dev/null | grep -cE '^[0-9]+\.' || echo "0")
+            echo -e "   ipset (google_ips): ${GREEN}${ip_count} записей${NC}"
+        else
+            echo -e "   ipset (google_ips): ${YELLOW}не создан${NC}"
+        fi
+
+        local nat_cnt mangle_cnt
+        nat_cnt=$(iptables -t nat -S PREROUTING 2>/dev/null | grep -c 'google_ips.*12345' || true)
+        mangle_cnt=$(iptables -t mangle -S PREROUTING 2>/dev/null | grep -c 'google_ips.*DROP' || true)
+        echo -e "   iptables: редирект TCP (${nat_cnt} правил), блокировка QUIC UDP 443 (${mangle_cnt} правил)"
+    else
+        echo -e "   ${YELLOW}Не установлен (конфиги sing-box / amnezia-ai-proxy не найдены).${NC}"
+    fi
+
+    # 3. Проверка CLI алиасов
+    echo -e "\n${BOLD}3. Консольные CLI на сервере (~/.bashrc):${NC}"
+    if grep -q "# AI-PROXY-ALIASES-START" ~/.bashrc 2>/dev/null; then
+        local cli_proxy
+        cli_proxy=$(sed -n '/# AI-PROXY-ALIASES-START/,/# AI-PROXY-ALIASES-END/p' ~/.bashrc | grep -m1 'HTTPS_PROXY=' | sed -E 's/.*HTTPS_PROXY="?([^" ]+).*/\1/' | sed -E 's#(socks5h?://[^:]+:)[^@]+(@)#\1***\2#')
+        local cli_aliases
+        cli_aliases=$(sed -n '/# AI-PROXY-ALIASES-START/,/# AI-PROXY-ALIASES-END/p' ~/.bashrc | grep '^alias ' | sed -E 's/alias ([^=]+)=.*/\1/' | tr '\n' ' ')
+        echo -e "   Статус: ${GREEN}настроены${NC}"
+        [[ -n "$cli_proxy" ]] && echo -e "   Прокси: ${GREEN}${cli_proxy}${NC}"
+        echo -e "   Утилиты: ${CYAN}proxyrun ${cli_aliases}${NC}"
+    else
+        echo -e "   ${YELLOW}Алиасы и proxyrun не настроены.${NC}"
+    fi
+    echo ""
+}
+
+# Режим 9: Просмотр статуса и настроенных сервисов
+if [[ "$MODE_CHOICE" == "9" ]]; then
+    show_status
+    exit 0
+fi
+
 # ВЫБОР AI-СЕРВИСОВ ДЛЯ МАРШРУТИЗАЦИИ
 # ==============================================================================
 echo ""
