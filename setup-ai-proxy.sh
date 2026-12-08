@@ -1384,7 +1384,7 @@ EOF
 }
 
 case "$MODE_CHOICE" in
-    1) setup_3x_ui ;;
+    1) check_and_disable_ipv6; setup_3x_ui ;;
     2) check_and_disable_ipv6; setup_amnezia ;;
     3) setup_cli_tools ;;
     4)
