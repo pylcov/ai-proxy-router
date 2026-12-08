@@ -701,6 +701,109 @@ if [[ "$MODE_CHOICE" == "9" ]]; then
     exit 0
 fi
 
+# ==============================================================================
+# УПРАВЛЕНИЕ IPv6 (ВКЛЮЧЕНИЕ / ОТКЛЮЧЕНИЕ С ПРЕДУПРЕЖДЕНИЕМ)
+# ==============================================================================
+disable_ipv6_with_prompt() {
+    local force_prompt="${1:-false}"
+    local v6_disabled
+    v6_disabled=$(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null || echo "0")
+    local global_v6
+    global_v6=$(ip -6 addr show scope global 2>/dev/null | awk '/inet6 / {print $2}' | head -n 3 | tr '\n' ' ')
+
+    if [[ "$v6_disabled" == "1" ]]; then
+        [[ "$force_prompt" == "true" ]] && echo -e "${GREEN}IPv6 уже отключён на сервере.${NC}"
+        return 0
+    fi
+
+    if [[ -z "$global_v6" ]] && [[ "$force_prompt" != "true" ]]; then
+        return 0
+    fi
+
+    echo ""
+    echo -e "${YELLOW}====================================================================${NC}"
+    if [[ -n "$global_v6" ]]; then
+        echo -e "${YELLOW}   ⚠ ДОП. ФУНКЦИЯ: ОБНАРУЖЕН АКТИВНЫЙ IPv6 (${global_v6})${NC}"
+    else
+        echo -e "${YELLOW}   ⚠ ДОП. ФУНКЦИЯ: ОТКЛЮЧЕНИЕ IPv6 НА СЕРВЕРЕ${NC}"
+    fi
+    echo -e "${YELLOW}====================================================================${NC}"
+    echo -e "Трафик нейросетей (особенно в Amnezia VPN / ipset) работает по IPv4."
+    echo -e "При активном IPv6 запросы к Gemini, ChatGPT или Claude могут уходить"
+    echo -e "напрямую по IPv6 мимо SOCKS5-прокси — это вызывает блокировку по региону."
+    echo ""
+
+    if [[ "${SSH_CONNECTION:-}" == *:* ]] || [[ "${SSH_CLIENT:-}" == *:* ]]; then
+        echo -e "${RED}ВНИМАНИЕ: Вы сейчас подключены к серверу по SSH через IPv6!${NC}"
+        echo -e "${RED}Отключение IPv6 немедленно разорвёт текущую SSH-сессию.${NC}"
+        read -p "Всё равно отключить IPv6? [y/N]: " DISABLE_V6_ANS
+        [[ "$DISABLE_V6_ANS" =~ ^[Yy]$ ]] || {
+            echo -e "${YELLOW}IPv6 оставлен включённым.${NC}"
+            return 0
+        }
+    else
+        read -p "Отключить IPv6 на сервере (рекомендуется)? [Y/n]: " DISABLE_V6_ANS
+        if [[ "$DISABLE_V6_ANS" =~ ^[Nn]$ ]]; then
+            echo -e "${YELLOW}IPv6 оставлен включённым.${NC}"
+            return 0
+        fi
+    fi
+
+    cat << 'EOF' > /etc/sysctl.d/99-ai-proxy-disable-ipv6.conf
+net.ipv6.conf.all.disable_ipv6 = 1
+net.ipv6.conf.default.disable_ipv6 = 1
+net.ipv6.conf.lo.disable_ipv6 = 1
+EOF
+    sysctl --system >/dev/null 2>&1 || true
+    echo -e "${GREEN}✓ IPv6 отключён (/etc/sysctl.d/99-ai-proxy-disable-ipv6.conf).${NC}"
+    echo -e "  (Включить обратно можно через пункт 10 меню или при удалении в пункте 8)."
+}
+
+enable_ipv6_sysctl() {
+    rm -f /etc/sysctl.d/99-ai-proxy-disable-ipv6.conf
+    sysctl -w net.ipv6.conf.all.disable_ipv6=0 >/dev/null 2>&1 || true
+    sysctl -w net.ipv6.conf.default.disable_ipv6=0 >/dev/null 2>&1 || true
+    sysctl -w net.ipv6.conf.lo.disable_ipv6=0 >/dev/null 2>&1 || true
+    sysctl --system >/dev/null 2>&1 || true
+    echo -e "${GREEN}✓ IPv6 включён обратно на уровне системы.${NC}"
+}
+
+manage_ipv6_menu() {
+    echo ""
+    echo -e "${CYAN}====================================================================${NC}"
+    echo -e "${CYAN}   УПРАВЛЕНИЕ IPv6 НА СЕРВЕРЕ${NC}"
+    echo -e "${CYAN}====================================================================${NC}"
+    local v6_disabled global_v6
+    v6_disabled=$(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null || echo "0")
+    global_v6=$(ip -6 addr show scope global 2>/dev/null | awk '/inet6 / {print $2}' | head -n 3 | tr '\n' ' ')
+
+    if [[ "$v6_disabled" == "1" ]]; then
+        echo -e "Текущий статус: ${GREEN}IPv6 ОТКЛЮЧЁН${NC}"
+    elif [[ -n "$global_v6" ]]; then
+        echo -e "Текущий статус: ${YELLOW}IPv6 ВКЛЮЧЁН (${global_v6})${NC}"
+    else
+        echo -e "Текущий статус: ${CYAN}IPv6 включён в ядре, но глобального адреса нет${NC}"
+    fi
+    echo ""
+    echo -e "  ${GREEN}1)${NC} Выключить IPv6 (рекомендуется для защиты от утечек мимо прокси)"
+    echo -e "  ${YELLOW}2)${NC} Включить IPv6 обратно"
+    echo -e "  ${CYAN}0)${NC} Выход"
+    echo ""
+    read -p "Выбери действие [0-2]: " V6_CHOICE
+    case "$V6_CHOICE" in
+        1) disable_ipv6_with_prompt "true" ;;
+        2) enable_ipv6_sysctl ;;
+        0) exit 0 ;;
+        *) echo -e "${RED}Неверный выбор!${NC}"; exit 1 ;;
+    esac
+}
+
+# Режим 10: Включение / отключение IPv6
+if [[ "$MODE_CHOICE" == "10" ]]; then
+    manage_ipv6_menu
+    exit 0
+fi
+
 # ВЫБОР AI-СЕРВИСОВ ДЛЯ МАРШРУТИЗАЦИИ
 # ==============================================================================
 echo ""
