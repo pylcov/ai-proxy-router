@@ -474,6 +474,14 @@ EOF
     fi
     sed -i '/# AI-PROXY-ALIASES-START/,/# AI-PROXY-ALIASES-END/d' ~/.bashrc 2>/dev/null || true
     sed -i '/alias agy=/d' ~/.bashrc 2>/dev/null || true
+    if [[ -f /etc/sysctl.d/99-ai-proxy-disable-ipv6.conf ]]; then
+        rm -f /etc/sysctl.d/99-ai-proxy-disable-ipv6.conf
+        sysctl -w net.ipv6.conf.all.disable_ipv6=0 >/dev/null 2>&1 || true
+        sysctl -w net.ipv6.conf.default.disable_ipv6=0 >/dev/null 2>&1 || true
+        sysctl -w net.ipv6.conf.lo.disable_ipv6=0 >/dev/null 2>&1 || true
+        sysctl --system >/dev/null 2>&1 || true
+        echo -e "${GREEN}✓ Настройка отключения IPv6 удалена (возвращено исходное состояние).${NC}"
+    fi
     echo -e "${GREEN}Готово! Все настройки AI-прокси удалены.${NC}"
     exit 0
 fi
@@ -666,6 +674,23 @@ EOF
         echo -e "   Утилиты: ${CYAN}proxyrun ${cli_aliases}${NC}"
     else
         echo -e "   ${YELLOW}Алиасы и proxyrun не настроены.${NC}"
+    fi
+
+    # 4. Проверка IPv6
+    echo -e "\n${BOLD}4. Сеть (IPv6):${NC}"
+    local global_v6
+    global_v6=$(ip -6 addr show scope global 2>/dev/null | awk '/inet6 / {print $2}' | head -n 3 | tr '\n' ' ')
+    local v6_disabled
+    v6_disabled=$(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null || echo "0")
+    if [[ "$v6_disabled" == "1" ]] || [[ -z "$global_v6" ]]; then
+        if [[ -f /etc/sysctl.d/99-ai-proxy-disable-ipv6.conf ]]; then
+            echo -e "   Статус: ${GREEN}отключён скриптом (утечек мимо прокси нет)${NC}"
+        else
+            echo -e "   Статус: ${GREEN}глобальный IPv6 отсутствует / отключён${NC}"
+        fi
+    else
+        echo -e "   Статус: ${YELLOW}⚠ активен глобальный IPv6 (${global_v6})${NC}"
+        echo -e "   Риск: ${YELLOW}трафик нейросетей может уходить по IPv6 мимо ipset/SOCKS5.${NC}"
     fi
     echo ""
 }
@@ -1206,11 +1231,60 @@ EOF
     echo -e "${GREEN}✓ Amnezia VPN настроена! YouTube идет напрямую без рекламы, AI-сервисы через прокси.${NC}"
 }
 
+# ==============================================================================
+# ФУНКЦИЯ 4: Проверка и безопасное отключение IPv6 с предупреждением
+# ==============================================================================
+check_and_disable_ipv6() {
+    local v6_disabled
+    v6_disabled=$(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null || echo "0")
+    local global_v6
+    global_v6=$(ip -6 addr show scope global 2>/dev/null | awk '/inet6 / {print $2}' | head -n 3 | tr '\n' ' ')
+
+    if [[ "$v6_disabled" == "1" ]] || [[ -z "$global_v6" ]]; then
+        return 0
+    fi
+
+    echo ""
+    echo -e "${YELLOW}====================================================================${NC}"
+    echo -e "${YELLOW}   ⚠ ОБНАРУЖЕН АКТИВНЫЙ IPv6 НА СЕРВЕРЕ: ${global_v6}${NC}"
+    echo -e "${YELLOW}====================================================================${NC}"
+    echo -e "Трафик нейросетей (особенно в Amnezia VPN / ipset) работает по IPv4."
+    echo -e "При активном IPv6 запросы к Gemini, ChatGPT или Claude могут уходить"
+    echo -e "напрямую по IPv6 мимо SOCKS5-прокси — это вызывает блокировку по региону."
+    echo ""
+
+    if [[ "${SSH_CONNECTION:-}" == *:* ]] || [[ "${SSH_CLIENT:-}" == *:* ]]; then
+        echo -e "${RED}ВНИМАНИЕ: Вы сейчас подключены к серверу по SSH через IPv6!${NC}"
+        echo -e "${RED}Отключение IPv6 немедленно разорвёт текущую SSH-сессию.${NC}"
+        read -p "Всё равно отключить IPv6? [y/N]: " DISABLE_V6_ANS
+        [[ "$DISABLE_V6_ANS" =~ ^[Yy]$ ]] || {
+            echo -e "${YELLOW}IPv6 оставлен включённым.${NC}"
+            return 0
+        }
+    else
+        read -p "Отключить IPv6 на сервере для защиты от утечек мимо прокси? [Y/n]: " DISABLE_V6_ANS
+        if [[ "$DISABLE_V6_ANS" =~ ^[Nn]$ ]]; then
+            echo -e "${YELLOW}IPv6 оставлен включённым.${NC}"
+            return 0
+        fi
+    fi
+
+    cat << 'EOF' > /etc/sysctl.d/99-ai-proxy-disable-ipv6.conf
+net.ipv6.conf.all.disable_ipv6 = 1
+net.ipv6.conf.default.disable_ipv6 = 1
+net.ipv6.conf.lo.disable_ipv6 = 1
+EOF
+    sysctl --system >/dev/null 2>&1 || true
+    echo -e "${GREEN}✓ IPv6 отключён (/etc/sysctl.d/99-ai-proxy-disable-ipv6.conf).${NC}"
+    echo -e "  (При удалении прокси через пункт 8 настройки IPv6 будут возвращены)."
+}
+
 case "$MODE_CHOICE" in
     1) setup_3x_ui ;;
-    2) setup_amnezia ;;
+    2) check_and_disable_ipv6; setup_amnezia ;;
     3) setup_cli_tools ;;
     4)
+        check_and_disable_ipv6
         [[ -f /etc/x-ui/x-ui.db ]] && setup_3x_ui || echo -e "${YELLOW}3x-ui не найден на сервере, пропускаем.${NC}"
         setup_amnezia
         setup_cli_tools
