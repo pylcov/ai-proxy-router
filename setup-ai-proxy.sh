@@ -1666,34 +1666,46 @@ if enable_google:
         ]
     })
     ai_domains.extend([
-        "geosite:google-gemini", "domain:gemini.google.com", "domain:bard.google.com",
-        "domain:aistudio.google.com", "domain:generativelanguage.googleapis.com",
-        "domain:proactivebackend-pa.googleapis.com", "domain:alkalimakersuite-pa.clients6.google.com",
-        "domain:antigravity.google", "domain:cloudcode-pa.googleapis.com",
-        "domain:daily-cloudcode-pa.googleapis.com", "domain:cloudaicompanion.googleapis.com",
-        "domain:notebooklm.google.com", "domain:labs.google", "domain:ai.google.dev",
-        "domain:accounts.google.com", "domain:oauth2.googleapis.com", "domain:googleapis.com"
+        "geosite:google-gemini", "domain:gemini.google", "domain:gemini.google.com",
+        "domain:gemini.gstatic.com", "domain:generativeai.google", "domain:bard.google.com",
+        "domain:ai.studio", "domain:aistudio.google.com", "domain:makersuite.google.com",
+        "domain:generativelanguage.googleapis.com", "domain:proactivebackend-pa.googleapis.com",
+        "domain:alkalimakersuite-pa.clients6.google.com", "domain:alkalicore-pa.clients6.google.com",
+        "domain:antigravity.google", "domain:antigravity-unleash.goog",
+        "domain:cloudcode-pa.googleapis.com", "domain:daily-cloudcode-pa.googleapis.com",
+        "domain:cloudaicompanion.googleapis.com", "domain:notebooklm.google",
+        "domain:notebooklm.google.com", "domain:labs.google", "domain:jules.google",
+        "domain:opal.google", "domain:ai.google.dev", "domain:deepmind.google",
+        "domain:accounts.google.com", "domain:myaccount.google.com", "domain:apis.google.com",
+        "domain:ogs.google.com", "domain:oauth2.googleapis.com",
+        "domain:clients6.google.com", "domain:googleapis.com"
     ])
 
 if enable_openai:
     ai_domains.extend([
-        "geosite:openai", "domain:openai.com", "domain:chatgpt.com",
+        "geosite:openai", "domain:openai.com", "domain:chatgpt.com", "domain:chat.com",
         "domain:oaistatic.com", "domain:oaiusercontent.com", "domain:sora.com", "domain:openai.org"
     ])
 
 if enable_claude:
     ai_domains.extend([
-        "geosite:anthropic", "domain:anthropic.com", "domain:claude.ai",
-        "domain:claude.com", "domain:claudeusercontent.com"
+        "geosite:anthropic", "domain:anthropic.com", "domain:claude.ai", "domain:clau.de",
+        "domain:claude.com", "domain:claudemcpclient.com", "domain:claudeusercontent.com"
     ])
     ai_ips.append("160.79.104.0/23")
 
 if enable_dev:
     ai_domains.extend([
         "domain:openrouter.ai", "domain:groq.com", "domain:together.xyz", "domain:x.ai",
-        "domain:grok.com", "domain:cursor.sh", "domain:cursor.com", "domain:perplexity.ai",
-        "domain:copilot.microsoft.com", "domain:githubcopilot.com", "domain:midjourney.com",
-        "domain:suno.com", "domain:elevenlabs.io"
+        "domain:grok.com", "domain:cursor.sh", "domain:cursor.com", "domain:cursorapi.com",
+        "domain:windsurf.com", "domain:codeium.com", "domain:perplexity.ai", "domain:perplexity.com",
+        "domain:pplx.ai", "domain:copilot.microsoft.com", "domain:githubcopilot.com",
+        "domain:midjourney.com", "domain:suno.com", "domain:elevenlabs.io", "domain:elevenlabs.com"
+    ])
+
+if ai_domains:
+    ai_domains.extend([
+        "domain:challenges.cloudflare.com", "domain:arkoselabs.com", "domain:cloudflare-ech.com"
     ])
 
 if ai_domains:
