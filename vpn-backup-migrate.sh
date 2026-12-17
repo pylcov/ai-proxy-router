@@ -86,8 +86,8 @@ install_self() {
     if [[ -n "$self_path" && -f "$self_path" && "$self_path" != "$INSTALLED_BIN" ]]; then
         cp -f "$self_path" "$INSTALLED_BIN"
         chmod 755 "$INSTALLED_BIN"
-    elif [[ ! -x "$INSTALLED_BIN" ]]; then
-        echo -e "${CYAN}Устанавливаем скрипт в ${INSTALLED_BIN}...${NC}"
+    elif [[ "$self_path" != "$INSTALLED_BIN" ]]; then
+        echo -e "${CYAN}Обновляем скрипт в ${INSTALLED_BIN}...${NC}"
         curl -fsSL "$SCRIPT_RAW_URL" -o "$INSTALLED_BIN"
         chmod 755 "$INSTALLED_BIN"
     fi
@@ -182,17 +182,18 @@ run_config_backup() {
     mkdir -p "$BACKUP_DIR"
     chmod 700 "$BACKUP_DIR"
 
-    local workdir host ts server_ip out_tar out_enc
+    local workdir payload host ts server_ip out_tar out_enc
     workdir=$(mktemp -d)
     chmod 700 "$workdir"
+    payload="${workdir}/payload"
     trap 'rm -rf "$workdir"' RETURN
 
     host=$(hostname -s 2>/dev/null || echo "vps")
     ts=$(date '+%Y%m%d-%H%M%S')
     server_ip=$(curl -4 -s -m 5 https://api.ipify.org 2>/dev/null | tr -d '[:space:]' || echo "unknown")
 
-    mkdir -p "$workdir/docker/inspect" "$workdir/docker/networks" "$workdir/docker/containers" \
-             "$workdir/etc" "$workdir/bin" "$workdir/systemd" "$workdir/sysctl" "$workdir/x-ui"
+    mkdir -p "$payload/docker/inspect" "$payload/docker/networks" "$payload/docker/containers" \
+             "$payload/etc" "$payload/bin" "$payload/systemd" "$payload/sysctl" "$payload/x-ui"
 
     # 1. Контейнеры Amnezia и их сети
     local containers=()
@@ -202,13 +203,13 @@ run_config_backup() {
         if [ ${#containers[@]} -gt 0 ]; then
             for cname in "${containers[@]}"; do
                 echo -e "${CYAN}  • Бэкап контейнера ${cname}...${NC}"
-                docker inspect "$cname" > "$workdir/docker/inspect/${cname}.json"
-                mkdir -p "$workdir/docker/containers/${cname}"
+                docker inspect "$cname" > "$payload/docker/inspect/${cname}.json"
+                mkdir -p "$payload/docker/containers/${cname}"
                 # Копируем /opt/amnezia (ключи, awg0.conf, clientsTable, start.sh)
-                docker cp "${cname}:/opt/amnezia" "$workdir/docker/containers/${cname}/" 2>/dev/null || true
+                docker cp "${cname}:/opt/amnezia" "$payload/docker/containers/${cname}/" 2>/dev/null || true
                 # Для amnezia-dns также забираем конфиг unbound при наличии
                 if [[ "$cname" == *"dns"* ]]; then
-                    docker cp "${cname}:/etc/unbound" "$workdir/docker/containers/${cname}/" 2>/dev/null || true
+                    docker cp "${cname}:/etc/unbound" "$payload/docker/containers/${cname}/" 2>/dev/null || true
                 fi
 
                 # Собираем пользовательские сети контейнера (amn0 / amnezia-dns-net)
@@ -217,7 +218,7 @@ run_config_backup() {
                     [[ -z "$net" || "$net" == "bridge" || "$net" == "host" || "$net" == "none" ]] && continue
                     if [[ ! " ${networks_seen[*]-} " =~ " ${net} " ]]; then
                         networks_seen+=("$net")
-                        docker network inspect "$net" > "$workdir/docker/networks/${net}.json" 2>/dev/null || true
+                        docker network inspect "$net" > "$payload/docker/networks/${net}.json" 2>/dev/null || true
                     fi
                 done < <(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' "$cname" 2>/dev/null || true)
             done
@@ -225,31 +226,31 @@ run_config_backup() {
     fi
 
     # 2. AI Proxy Router v2 и sing-box
-    [[ -d "$CONFIG_DIR" ]] && cp -a "$CONFIG_DIR" "$workdir/etc/"
-    [[ -d /etc/sing-box ]] && cp -a /etc/sing-box "$workdir/etc/"
+    [[ -d "$CONFIG_DIR" ]] && cp -a "$CONFIG_DIR" "$payload/etc/"
+    [[ -d /etc/sing-box ]] && cp -a /etc/sing-box "$payload/etc/"
 
     for f in /usr/local/bin/ai-proxy-rebuild-singbox.sh \
              /usr/local/bin/amnezia-ai-proxy.sh \
              /usr/local/bin/ai-proxy-watchdog.sh \
              /usr/local/bin/proxyrun \
              "$INSTALLED_BIN"; do
-        [[ -f "$f" ]] && cp -a "$f" "$workdir/bin/"
+        [[ -f "$f" ]] && cp -a "$f" "$payload/bin/"
     done
 
     for u in sing-box.service amnezia-ai-proxy.service ai-proxy-watchdog.service ai-proxy-watchdog.timer \
              vpn-backup.service vpn-backup.timer; do
-        [[ -f "/etc/systemd/system/${u}" ]] && cp -a "/etc/systemd/system/${u}" "$workdir/systemd/"
+        [[ -f "/etc/systemd/system/${u}" ]] && cp -a "/etc/systemd/system/${u}" "$payload/systemd/"
     done
 
     # 3. Sysctl (BBR + IPv6) и 3x-ui
     for s in /etc/sysctl.d/99-ai-proxy-disable-ipv6.conf /etc/sysctl.d/99-vpn-bbr.conf; do
-        [[ -f "$s" ]] && cp -a "$s" "$workdir/sysctl/"
+        [[ -f "$s" ]] && cp -a "$s" "$payload/sysctl/"
     done
-    [[ -f /etc/x-ui/x-ui.db ]] && cp -a /etc/x-ui/x-ui.db "$workdir/x-ui/"
+    [[ -f /etc/x-ui/x-ui.db ]] && cp -a /etc/x-ui/x-ui.db "$payload/x-ui/"
 
     # 4. Метаданные
     HOST="$host" TS="$ts" SERVER_IP="$server_ip" CONTAINERS="${containers[*]-}" \
-    python3 - << 'PYEOF' > "$workdir/meta.json"
+    python3 - << 'PYEOF' > "$payload/meta.json"
 import json, os
 print(json.dumps({
     "format_version": 2,
@@ -263,7 +264,7 @@ PYEOF
 
     out_tar="${workdir}/vpn-backup.tar.gz"
     out_enc="${BACKUP_DIR}/vpn-config-${host}-${ts}.tar.gz.enc"
-    tar -czf "$out_tar" -C "$workdir" .
+    tar -czf "$out_tar" -C "$payload" .
     encrypt_file "$out_tar" "$out_enc" "$BACKUP_PASSPHRASE"
 
     local size_h sha_short
