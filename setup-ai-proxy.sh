@@ -404,6 +404,9 @@ jules.google.com
 ai.google.dev
 deepmind.google
 accounts.google.com
+myaccount.google.com
+apis.google.com
+ogs.google.com
 oauth2.googleapis.com
 clients6.google.com
 googleapis.com
@@ -458,10 +461,12 @@ EOF
 
         if [[ "${ENABLE_ECH_FAILSAFE:-true}" == "true" ]]; then
             cat << 'EOF'
-# --- Cloudflare ECH fail-safe ---
-# Если браузер шифрует SNI (Encrypted Client Hello) при входе в ChatGPT/Claude,
-# внешний SNI выглядит как cloudflare-ech.com. Отправляем его в прокси, чтобы исключить утечку.
+# --- Cloudflare ECH & Captcha (Turnstile) fail-safe ---
+# 1) Если браузер шифрует SNI (ECH) при входе в ChatGPT/Claude — внешний SNI cloudflare-ech.com.
+# 2) Капча Cloudflare Turnstile при логине в Claude/ChatGPT должна видеть тот же IP, что и сам сайт.
 cloudflare-ech.com
+challenges.cloudflare.com
+arkoselabs.com
 EOF
         fi
     } > "$DOMAINS_FILE"
