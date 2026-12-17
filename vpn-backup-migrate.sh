@@ -354,12 +354,30 @@ run_images_backup() {
 # 3. ВОССТАНОВЛЕНИЕ НА НОВОМ СЕРВЕРЕ (1 КОМАНДА -> ПОЛНЫЙ КЛОН)
 # ==============================================================================
 run_restore() {
-    local config_archive="${1:-}"
-    local images_source="${2:-}"
+    local arg1="${1:-/opt}"
+    local arg2="${2:-}"
+    local config_archive=""
+    local images_source=""
+
+    # Умный режим: если передана папка (например /opt) — сам ищем свежий vpn-config и образы
+    if [[ -d "$arg1" ]]; then
+        local scan_dir="$arg1"
+        config_archive=$(ls -1t "${scan_dir}"/vpn-config-*.tar.gz.enc 2>/dev/null | head -n 1 || true)
+        if [[ -z "$config_archive" ]]; then
+            echo -e "${RED}ОШИБКА: в папке '${scan_dir}' не найден файл vpn-config-*.tar.gz.enc!${NC}" >&2
+            exit 1
+        fi
+        images_source="${arg2:-$scan_dir}"
+        echo -e "${CYAN}Автопоиск в ${scan_dir}:${NC}"
+        echo -e "  • Конфиги: ${GREEN}$(basename "$config_archive")${NC}"
+    else
+        config_archive="$arg1"
+        images_source="$arg2"
+    fi
 
     if [[ -z "$config_archive" || ! -f "$config_archive" ]]; then
-        echo -e "${RED}ОШИБКА: укажи путь к файлу бэкапа конфигов (*.tar.gz.enc).${NC}" >&2
-        echo "Пример: $0 restore /root/vpn-config-xxx.tar.gz.enc [/root/vpn-images-xxx.tar.gz.enc]" >&2
+        echo -e "${RED}ОШИБКА: укажи папку с бэкапами (например /opt) или путь к vpn-config-*.tar.gz.enc.${NC}" >&2
+        echo "Пример: $0 restore /opt" >&2
         exit 1
     fi
 
@@ -415,15 +433,24 @@ run_restore() {
 
     # 3. Загрузка Docker-образов Amnezia (если передан файл или папка с частями)
     if [[ -n "$images_source" ]]; then
-        echo -e "\n${CYAN}[3/6] Загружаем Docker-образы Amnezia...${NC}"
+        echo -e "\n${CYAN}[3/6] Ищем и загружаем Docker-образы Amnezia...${NC}"
         local joined_enc="${workdir}/images.tar.gz.enc"
         if [[ -d "$images_source" ]]; then
-            if ls "${images_source}"/*.part* >/dev/null 2>&1; then
-                cat "${images_source}"/*.part* > "$joined_enc"
+            local latest_part00
+            latest_part00=$(ls -1t "${images_source}"/vpn-images-*.tar.gz.enc.part00 2>/dev/null | head -n 1 || true)
+            if [[ -n "$latest_part00" ]]; then
+                local base_prefix="${latest_part00%.part00}"
+                local found_parts=()
+                mapfile -t found_parts < <(ls -1 "${base_prefix}".part* 2>/dev/null | sort)
+                echo -e "  • Найдено частей образов: ${GREEN}${#found_parts[@]}${NC} ($(basename "$base_prefix").part*)"
+                cat "${found_parts[@]}" > "$joined_enc"
             else
                 local single_img
-                single_img=$(ls -1 "${images_source}"/vpn-images-*.tar.gz.enc 2>/dev/null | head -n1 || true)
-                [[ -n "$single_img" ]] && cp "$single_img" "$joined_enc"
+                single_img=$(ls -1t "${images_source}"/vpn-images-*.tar.gz.enc 2>/dev/null | head -n 1 || true)
+                if [[ -n "$single_img" ]]; then
+                    echo -e "  • Найден архив образов: ${GREEN}$(basename "$single_img")${NC}"
+                    cp "$single_img" "$joined_enc"
+                fi
             fi
         elif [[ -f "$images_source" ]]; then
             cp "$images_source" "$joined_enc"
@@ -431,11 +458,13 @@ run_restore() {
 
         if [[ -f "$joined_enc" ]]; then
             if ! decrypt_file "$joined_enc" "${workdir}/images.tar.gz" "$pass"; then
-                echo -e "${RED}✗ Не удалось расшифровать архив образов!${NC}" >&2
+                echo -e "${RED}✗ Не удалось расшифровать архив образов! Проверь, что все части (.part00, .part01, ...) лежат в папке.${NC}" >&2
                 exit 1
             fi
             gzip -dc "${workdir}/images.tar.gz" | docker load
             echo -e "${GREEN}✓ Docker-образы Amnezia загружены.${NC}"
+        else
+            echo -e "${YELLOW}  Архив образов vpn-images-* не найден — используем уже имеющиеся на сервере.${NC}"
         fi
     else
         echo -e "\n${YELLOW}[3/6] Архив Docker-образов не передан — используем уже имеющиеся на сервере.${NC}"
@@ -733,7 +762,7 @@ case "${1:-}" in
         exit 0
         ;;
     restore)
-        run_restore "${2:-}" "${3:-}"
+        run_restore "${2:-/opt}" "${3:-}"
         exit 0
         ;;
     setup)
@@ -759,9 +788,14 @@ case "$CHOICE" in
     2) run_config_backup ;;
     3) run_images_backup ;;
     4)
-        read -r -p "Путь к архиву конфигов (vpn-config-*.tar.gz.enc): " CFG_ARC
-        read -r -p "Путь к архиву образов или папке с частями (Enter = пропустить): " IMG_ARC
-        run_restore "$CFG_ARC" "$IMG_ARC"
+        read -r -p "Папка со всеми файлами бэкапа из Telegram [Enter = /opt]: " RESTORE_SRC
+        RESTORE_SRC="${RESTORE_SRC:-/opt}"
+        if [[ -d "$RESTORE_SRC" ]]; then
+            run_restore "$RESTORE_SRC"
+        else
+            read -r -p "Путь к архиву образов или папке с частями (Enter = пропустить): " IMG_ARC
+            run_restore "$RESTORE_SRC" "$IMG_ARC"
+        fi
         ;;
     5)
         systemctl status vpn-backup.timer --no-pager 2>/dev/null || echo "Таймер не настроен."
