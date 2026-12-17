@@ -384,25 +384,37 @@ EOF
         if [[ "${ENABLE_GOOGLE:-true}" == "true" ]]; then
             cat << 'EOF'
 # --- Google & Gemini (Gemini Web/App, AI Studio, Antigravity) ---
+gemini.google
 gemini.google.com
+gemini.gstatic.com
+generativeai.google
 bard.google.com
+ai.studio
 aistudio.google.com
 makersuite.google.com
 generativelanguage.googleapis.com
 proactivebackend-pa.googleapis.com
 alkalimakersuite-pa.clients6.google.com
+alkalicore-pa.clients6.google.com
 aisandbox-pa.googleapis.com
 robinfrontend-pa.googleapis.com
 geller-pa.googleapis.com
 antigravity.google
+antigravity-unleash.goog
+antigravity-pa.googleapis.com
+antigravity.googleapis.com
 cloudcode-pa.googleapis.com
 daily-cloudcode-pa.googleapis.com
 cloudaicompanion.googleapis.com
+notebooklm.google
 notebooklm.google.com
 labs.google
+jules.google
 jules.google.com
+opal.google
 ai.google.dev
 deepmind.google
+deepmind.com
 accounts.google.com
 myaccount.google.com
 apis.google.com
@@ -419,6 +431,7 @@ EOF
 # --- OpenAI & ChatGPT (Web, Mobile, API, Codex, Sora) ---
 openai.com
 chatgpt.com
+chatgpt.livekit.cloud
 oaistatic.com
 oaiusercontent.com
 sora.com
@@ -434,6 +447,8 @@ EOF
 anthropic.com
 claude.ai
 claude.com
+clau.de
+claudemcpclient.com
 claudeusercontent.com
 
 EOF
@@ -449,12 +464,29 @@ x.ai
 grok.com
 cursor.sh
 cursor.com
+cursorapi.com
+cursor-cdn.com
+windsurf.com
+windsurf.build
+codeium.com
+codeiumdata.com
+kiro.dev
+trae.ai
 perplexity.ai
+perplexity.com
+pplx.ai
 copilot.microsoft.com
 githubcopilot.com
+mistral.ai
+cohere.com
+cohere.ai
+poe.com
+huggingface.co
+hf.co
 midjourney.com
 suno.com
 elevenlabs.io
+elevenlabs.com
 
 EOF
         fi
@@ -1745,7 +1777,8 @@ WantedBy=multi-user.target
 EOF
 
     systemctl daemon-reload
-    systemctl enable --now sing-box.service
+    systemctl enable sing-box.service
+    systemctl restart sing-box.service
 
     install_iptables_script
 
@@ -1757,7 +1790,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStartPre=/bin/sleep 2
+ExecStartPre=/bin/sleep 1
 ExecStart=/usr/local/bin/amnezia-ai-proxy.sh
 RemainAfterExit=yes
 
@@ -1766,7 +1799,8 @@ WantedBy=multi-user.target
 EOF
 
     systemctl daemon-reload
-    systemctl enable --now amnezia-ai-proxy.service
+    systemctl enable amnezia-ai-proxy.service
+    systemctl restart amnezia-ai-proxy.service
     echo -e "${GREEN}✓ Amnezia VPN v2 настроена! YouTube и обычные сайты идут напрямую, AI — строго через прокси.${NC}"
 }
 
