@@ -85,6 +85,28 @@ chmod +x setup-ai-proxy.sh
 
 ---
 
+## 🔄 Еженедельные шифрованные бэкапы и быстрый переезд на новый VPS
+
+В репозитории есть скрипт `vpn-backup-migrate.sh` для автоматических еженедельных бэкапов в Telegram (шифрование **AES-256-CBC + PBKDF2**) и развёртывания точного клона сервера на чистой Ubuntu 22/24 одной командой:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/pylcov/ai-proxy-router/v2/vpn-backup-migrate.sh)
+```
+
+- **Пункт 1:** настраивает еженедельный таймер (`vpn-backup.timer`, каждое воскресенье в 04:00), подхватывает Telegram-бота из `config.env`, задаёт пароль шифрования и сразу делает первый бэкап конфигов + 1-разовый снапшот Docker-образов Amnezia (если >45 МБ — сам делит на части для Telegram).
+- **Что бэкапится:** все контейнеры `amnezia-*` (`awg0.conf`, приватные ключи, PSK, `clientsTable`, порты и сеть `amn0`), конфиги и домены AI Proxy Router v2, `sing-box`, Kill Switch, `sysctl` (BBR + IPv6) и опционально `3x-ui`.
+- **Переезд на новый чистый VPS:**
+  1. Скачай из Telegram последний `vpn-config-*.tar.gz.enc` и 1-разовый `vpn-images-*.tar.gz.enc` (или папку с частями) на новый сервер.
+  2. Запусти:
+     ```bash
+     curl -fsSL https://raw.githubusercontent.com/pylcov/ai-proxy-router/v2/vpn-backup-migrate.sh -o /usr/local/bin/vpn-backup-migrate.sh
+     chmod +x /usr/local/bin/vpn-backup-migrate.sh
+     /usr/local/bin/vpn-backup-migrate.sh restore /root/vpn-config-*.tar.gz.enc /root/vpn-images-*.tar.gz.enc
+     ```
+  3. Поменяй A-запись своего домена на IP нового сервера — Кинетик и телефоны подключатся сами без перевыпуска конфигов.
+
+---
+
 ## 📄 Лицензия
 
 MIT
