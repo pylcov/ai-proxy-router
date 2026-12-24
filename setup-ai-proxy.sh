@@ -487,6 +487,8 @@ midjourney.com
 suno.com
 elevenlabs.io
 elevenlabs.com
+elevenreader.io
+11.ai
 
 EOF
         fi
@@ -1700,7 +1702,8 @@ if enable_dev:
         "domain:grok.com", "domain:cursor.sh", "domain:cursor.com", "domain:cursorapi.com",
         "domain:windsurf.com", "domain:codeium.com", "domain:perplexity.ai", "domain:perplexity.com",
         "domain:pplx.ai", "domain:copilot.microsoft.com", "domain:githubcopilot.com",
-        "domain:midjourney.com", "domain:suno.com", "domain:elevenlabs.io", "domain:elevenlabs.com"
+        "domain:midjourney.com", "domain:suno.com", "domain:elevenlabs.io", "domain:elevenlabs.com",
+        "domain:elevenreader.io", "domain:11.ai"
     ])
 
 if ai_domains:
